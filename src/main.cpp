@@ -8,15 +8,23 @@ bool opcode_ext(uint8_t opcode);
 bool opcode_load(uint8_t opcode);
 void set_opcode(uint8_t opcode);
 void prepare_ext_value(char* input);
-void swap(uint8_t* reg);
+void swap(uint8_t opcode, uint8_t* reg);
 void module(bool a);
+void run_step(uint8_t opcode, void*);
+void run_module(uint8_t opcode, void* arg);
+void run_plugin(uint8_t opcode, void*);
+void run_load(uint8_t opcode, void* arg);
+void run_ext_swap(uint8_t opcode, void* reg);
 
 void enter_minus();
 void enter_decimal_point();
 void load(uint8_t digit);
+void map_decimal_point(uint8_t dpp);
 void enter_keyboard_digit(uint8_t digit);
 void enter_keyboard_exponent(char exponent);
 void print_vals(uint8_t val1[], uint8_t recv1[]);
+void print_reg(uint8_t reg[]);
+
 void wait_for_input();
 void parse_input();
 bool external_module_enabled();
@@ -41,7 +49,7 @@ enum _opcodes {
     DIVIDE = 14,        // works
     MULTIPLY = 15,      // works
     SWAP_SQS_X = 16,
-    SWAP_INT_X = 17,
+    INT_SWAP_X = 17,
     MOVE_SQS_X_Y = 18,
     INT_COPY_X_Y = 19,
     TWO_X = 20,
@@ -158,38 +166,17 @@ typedef struct {
     void* arg;
 } Opcode_t;
 
-#define NO_OPERATIONS 47
-
-void run_step(uint8_t opcode, void*) {
-    step(opcode);
-}
-
-void run_module(uint8_t, void* arg) {
-    if (static_cast<bool>(arg)) {
-        digitalWriteFast(REMOTE_AB, HIGH);
-    }
-    step(MODULE);
-    digitalWriteFast(REMOTE_AB, LOW);
-}
-
-void run_plugin(uint8_t, void*) {
-    // plugin();
-}
-
-void run_load(uint8_t, void* arg) {
-    load(static_cast<uint8_t>(reinterpret_cast<uintptr_t>(arg)));
-}
-
-void run_ext_swap(uint8_t, void* arg) {
-    // swap(static_cast<uint8_t*>(arg));
-}
+#define NO_OPERATIONS 48
 
 uint8_t ext_value[13] = {1, 0, 2, 0, 3, 0, 4, 0, 5, 6, 9, 12, 5};
 uint8_t ext_recv[13] = {0};
 
-uint8_t register_a[13];
-uint8_t register_b[13];
-uint8_t register_c[13];
+uint8_t register_a[13] = {0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 5};
+uint8_t register_b[13] = {0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 5};
+uint8_t register_c[13] = {0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 5};
+
+uint8_t register_one[13] = {0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 5};
+uint8_t register_n[13] = {0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 10, 0, 5};
 
 Opcode_t operations[NO_OPERATIONS] = {
     {"norm", NULL, NORMALIZE},
@@ -221,7 +208,6 @@ Opcode_t operations[NO_OPERATIONS] = {
     {"divide", run_step, DIVIDE},
     {"multiply", run_step, MULTIPLY},
     {"SWAP_SQS_X", NULL, SWAP_SQS_X},
-    {"SWAP_INT_X", NULL, SWAP_INT_X},
     {"MOVE_SQS_X_Y", NULL, MOVE_SQS_X_Y},
     {"TWO_X", NULL, TWO_X},
     {"y_swap_x", run_step, Y_SWAP_X},
@@ -232,7 +218,9 @@ Opcode_t operations[NO_OPERATIONS] = {
     {"b_swap_x", run_ext_swap, EXT_SWAP_X, (void*)register_b},
     {"c_swap_x", run_ext_swap, EXT_SWAP_X, (void*)register_c},
     {"pi_move_x", NULL, MOVE_PI_X_Y},
-    {"a_copy_xy", run_ext_swap, INT_COPY_X_Y, (void*)register_a},
+    {"one_copy_xy", run_ext_swap, EXT_COPY_X_Y, (void*)register_one},
+    {"n_copy_xy", run_ext_swap, EXT_COPY_X_Y, (void*)register_n},
+    {"a_copy_xy", run_ext_swap, EXT_COPY_X_Y, (void*)register_a},
     {"b_copy_xy", run_ext_swap, EXT_COPY_X_Y, (void*)register_b},
     {"c_copy_xy", run_ext_swap, EXT_COPY_X_Y, (void*)register_c},
     {"x_over_ten", run_step, X_DIVIDE_10},
@@ -255,10 +243,10 @@ IOpins_t pin[NO_PINS] = {
     {_KD4, OUTPUT_OC},  // open collector
     {_KD8, OUTPUT_OC},  // open collector
     {_DP_LATCH, OUTPUT},
-    {DP1, OUTPUT_OC},   // open collector, temp fix
-    {_DP2, OUTPUT_OC},  // open collector, temp fix
-    {_DP4, OUTPUT_OC},  // open collector, temp fix
-    {DP8, OUTPUT_OC},   // open collector, temp fix
+    {DP1, OUTPUT},      // open collector, temp fix
+    {_DP2, OUTPUT},     // open collector, temp fix
+    {_DP4, OUTPUT},     // open collector, temp fix
+    {DP8, OUTPUT},      // open collector, temp fix
     {_EXT_PROG_A, OUTPUT},
     {_EXT_PROG_B, OUTPUT},
     {_EXT_PROG_C, OUTPUT},
@@ -317,17 +305,25 @@ void setup() {
 
     for (int i = 0; i < 13; i++) {
         ext_value[i] = ~ext_value[i];
+        register_a[i] = ~register_a[i];
+        register_b[i] = ~register_b[i];
+        register_c[i] = ~register_c[i];
+        register_one[i] = ~register_one[i];
+        register_n[i] = ~register_n[i];
     }
+
     int i = 0;
     delay(1);
     while (true) {
         parse_input();
         continue;
+
         // works
         Serial.println("CLEAR_XYZ");
         step(CLEAR_XYZ);
         step(DISP);  // should display 000 000 000 000 (no DP)
 
+        wait_for_input();
         // works
         // step(MODULE);
 
@@ -337,17 +333,40 @@ void setup() {
         // works with parser
         // seems decimal point is 1 position to the left in real life
         // Serial.println("prepare_ext_value -1.35e0 & display");
-        // wait_for_input();
-        // prepare_ext_value("-12.3456789e1");
-        // step(EXT_SWAP_X);
-        // step(DISP);
-        // wait_for_input();
+        wait_for_input();
+        prepare_ext_value("-12.3456789e1");
+        memcpy(register_a, ext_value, 13);
+        print_reg(register_a);
+        print_reg(register_b);
+        print_reg(register_c);
+        step(EXT_SWAP_X);
+        memcpy(register_a, ext_recv, 13);
+        for (int i = 0; i < 13; i++) {
+            register_a[i] = ~register_a[i];
+        }
+        step(DISP);
+        print_reg(register_a);
+        print_reg(register_b);
+        print_reg(register_c);
+        wait_for_input();
 
-        // does not work
-        // prepare_ext_value("7.00e1");
-        // step(EXT_COPY_X_Y);
-        // step(DISP);
-        // wait_for_input();
+        // works
+        prepare_ext_value("7.00e1");
+        memcpy(register_a, ext_value, 13);
+        print_reg(register_a);
+        print_reg(register_b);
+        print_reg(register_c);
+        step(EXT_SWAP_X);
+        memcpy(register_a, ext_recv, 13);
+        for (int i = 0; i < 13; i++) {
+            register_a[i] = ~register_a[i];
+        }
+        step(DISP);
+        print_reg(register_a);
+        print_reg(register_b);
+        print_reg(register_c);
+        wait_for_input();
+
         // digitalWriteFast(REMOTE_AB, LOW);
         // step(MODULE);
         // step(DISP);
@@ -365,14 +384,14 @@ void setup() {
         // step(DISP);
         // wait_for_input();
 
-        Serial.println("prepare 8");
-        prepare_ext_value("-18.101010101e6");
-        prepare_ext_value("-18.111111111e3");
-        prepare_ext_value("20.0e0");
-        step(EXT_SWAP_X);
+        // Serial.println("prepare 8");
+        // prepare_ext_value("-18.101010101e6");
+        // prepare_ext_value("-18.111111111e3");
+        // prepare_ext_value("20.0e0");
+        // step(EXT_SWAP_X);
         // step(EXT_COPY_X_Y);
-        step(DISP);
-        wait_for_input();
+        // step(DISP);
+        // wait_for_input();
 
         // arithmetic in counter
         // step(ADD);  // works Y + X
@@ -386,19 +405,19 @@ void setup() {
         // step(DISP);
         // wait_for_input();
 
-        step(Y_SWAP_X);  // works
-        step(DISP);
-        wait_for_input();
-
-        // does not work
-        // step(SWAP_INT_X);
+        // step(Y_SWAP_X);  // works
         // step(DISP);
         // wait_for_input();
 
         // does not work
-        step(Y_SWAP_X);  // works
-        step(DISP);
-        wait_for_input();
+        // step(INT_SWAP_X);
+        // step(DISP);
+        // wait_for_input();
+
+        // does not work
+        // step(Y_SWAP_X);  // works
+        // step(DISP);
+        // wait_for_input();
 
         // this works
         // Serial.println("TEN_X");
@@ -416,20 +435,20 @@ void setup() {
         // step(DISP);
         // wait_for_input();
 
-        Serial.println("enter_keyboard_digit 2");
-        enter_decimal_point();
-        wait_for_input();
-        for (int i = 0; i < 3; i++) {
-            enter_keyboard_digit(i);
-            wait_for_input();
-        }
-        enter_keyboard_digit(5);
-        wait_for_input();
+        // Serial.println("enter_keyboard_digit 2");
+        // enter_decimal_point();
+        // wait_for_input();
+        // for (int i = 0; i < 3; i++) {
+        //     enter_keyboard_digit(i);
+        //     wait_for_input();
+        // }
+        // enter_keyboard_digit(5);
+        // wait_for_input();
         // finish loading keyboard digit by setting exponent
-        enter_keyboard_exponent('M');
+        // enter_keyboard_exponent('M');
         // digitalWriteFast(_DEFEAT_HOLD, HIGH);
-        step(DISP);
-        wait_for_input();
+        // step(DISP);
+        // wait_for_input();
 
         // step(LOAD);
         // ABCDE
@@ -449,6 +468,34 @@ void setup() {
         i++;
         i %= 16;
     }
+}
+
+void run_step(uint8_t opcode, void*) {
+    step(opcode);
+    map_decimal_point(9);
+    step(DISP);
+}
+
+void run_module(uint8_t, void* arg) {
+    if (static_cast<bool>(arg)) {
+        digitalWriteFast(REMOTE_AB, HIGH);
+    }
+    step(MODULE);
+    digitalWriteFast(REMOTE_AB, LOW);
+}
+
+void run_plugin(uint8_t, void*) {
+    // plugin();
+}
+
+void run_load(uint8_t, void* arg) {
+    load(static_cast<uint8_t>(reinterpret_cast<uintptr_t>(arg)));
+}
+
+void run_ext_swap(uint8_t opcode, void* reg) {
+    swap(opcode, static_cast<uint8_t*>(reg));
+    print_vals(static_cast<uint8_t*>(reg), ext_recv);
+    map_decimal_point(9);
 }
 
 bool opcode_load(uint8_t opcode) {
@@ -504,6 +551,29 @@ void set_opcode(uint8_t opcode) {
     Serial.println();
 }
 
+/* SWAP instruction with external registers */
+void swap(uint8_t opcode, uint8_t* reg) {
+    // reg can point to register_a, register_b or register_c
+    if (opcode == EXT_SWAP_X || opcode == INT_SWAP_X) {
+        // X ends up in external reg
+    } else if (opcode == EXT_COPY_X_Y || opcode == INT_COPY_X_Y) {
+        // external register stays the same. output of ext is copied back to the S-lines
+    }
+    memcpy(ext_value, reg, 13);
+    print_reg(register_a);
+    print_reg(register_b);
+    print_reg(register_c);
+    step(opcode);
+    memcpy(reg, ext_recv, 13);
+    for (int i = 0; i < 13; i++) {
+        reg[i] = ~reg[i];
+    }
+    step(DISP);
+    print_reg(register_a);
+    print_reg(register_b);
+    print_reg(register_c);
+}
+
 /* Handle all loading instructions
 If needed, 'enter minus' needs to be called first to negate the loaded value
 Then, enter any amount of digits, can start with a . (will enter 0. to the counter)
@@ -512,16 +582,25 @@ Close loading with an exponent, even if no exponent is required. This will set t
 */
 
 bool enter_exponent = false;
-
+int8_t decimal_point_position = -1;
 void exit_load() {
     enter_exponent = false;
     digits_in_load_seq = 0;
+    decimal_point_position = -1;
+    digitalWriteFast(_DP_LATCH, HIGH);
+    digitalWriteFast(_LOAD_E_KB, HIGH);
+    digitalWriteFast(KB_SIGN_E, LOW);
+    // also, exponent is last to be loaded, tbc
+    digitalWriteFast(_DEFEAT_HOLD, HIGH);
 }
 void load(uint8_t digit) {
+    if (digits_in_load_seq == 0) {
+        map_decimal_point(13);
+    }
     if (digit == 10) {
         enter_exponent = true;
         if (digits_in_load_seq == 0) {
-            step(LOAD);
+            enter_keyboard_digit(1);
         }
         return;
     } else if (digit == 11) {
@@ -530,12 +609,15 @@ void load(uint8_t digit) {
         return;
     } else if (digit == 12) {
         enter_decimal_point();
+        map_decimal_point(decimal_point_position++);
         return;
     } else if (digit > 12) {
         Serial.println("Invalid digit");
         return;
     }
-
+    if (decimal_point_position >= 0) {
+        map_decimal_point(decimal_point_position++);
+    }
     if (enter_exponent) {
         char exponent;
         switch (digit) {
@@ -573,6 +655,8 @@ void load(uint8_t digit) {
         enter_keyboard_exponent(exponent);
         enter_exponent = false;
         // finalize loading
+        step(DISP);
+        map_decimal_point(9);
         return;
     }
     enter_keyboard_digit(digit);
@@ -628,7 +712,7 @@ void enter_keyboard_exponent(char digit) {
     pinModeFast(_KD4, OUTPUT);
     pinModeFast(_KD8, OUTPUT);
     // disable decimal point latch, so that the decimal point is not latched in the display
-    digitalWriteFast(_DP_LATCH, HIGH);
+
     // enable load exponent
     digitalWriteFast(_LOAD_E_KB, LOW);
 
@@ -665,8 +749,6 @@ void enter_keyboard_exponent(char digit) {
     digitalWriteFast(_LOAD_E_KB, HIGH);
     digitalWriteFast(KB_SIGN_E, LOW);
     // also, exponent is last to be loaded, tbc
-    digitalWriteFast(_DEFEAT_HOLD, HIGH);
-    // digitalWriteFast(_PRESET_SIGN_X_NEG, HIGH);
 
     Serial.print("exponent: ");
     Serial.print(((digit >> 3) & 1));
@@ -694,12 +776,38 @@ void enter_decimal_point() {
         // first digit, so load a 0 before decimal point latch
         enter_keyboard_digit(0);
     }
+    decimal_point_position = 0;
     digitalWriteFast(_DP_LATCH, LOW);
-    // TODO: DP lines are not taken?
     digitalWriteFast(DP1, HIGH);
     digitalWriteFast(_DP2, HIGH);
     digitalWriteFast(_DP4, HIGH);
     digitalWriteFast(DP8, LOW);
+}
+
+void map_decimal_point(uint8_t dpp) {
+    if (dpp > 13) {
+        return;
+    }
+    if (dpp & 1) {
+        digitalWriteFast(DP1, HIGH);
+    } else {
+        digitalWriteFast(DP1, LOW);
+    }
+    if ((dpp >> 1) & 1) {
+        digitalWriteFast(_DP2, LOW);
+    } else {
+        digitalWriteFast(_DP2, HIGH);
+    }
+    if ((dpp >> 2) & 1) {
+        digitalWriteFast(_DP4, LOW);
+    } else {
+        digitalWriteFast(_DP4, HIGH);
+    }
+    if ((dpp >> 3) & 1) {
+        digitalWriteFast(DP8, HIGH);
+    } else {
+        digitalWriteFast(DP8, LOW);
+    }
 }
 
 void enter_keyboard_digit(uint8_t digit) {
@@ -825,11 +933,18 @@ void print_vals(uint8_t val1[], uint8_t recv1[]) {
     Serial.println(tmp);
 }
 
+void print_reg(uint8_t reg[]) {
+    char tmp[100];
+    sprintf(tmp, "%i %i %i %i %i %i %i %i %i %i %i %i %i", (uint8_t)~reg[0], (uint8_t)~reg[1], (uint8_t)~reg[2], (uint8_t)~reg[3], (uint8_t)~reg[4], (uint8_t)~reg[5], (uint8_t)~reg[6], (uint8_t)~reg[7], (uint8_t)~reg[8], (uint8_t)~reg[9], (uint8_t)~reg[10], (uint8_t)~reg[11], (uint8_t)~reg[12]);
+    Serial.print("reg: ");
+    Serial.println(tmp);
+}
+
 void step(uint8_t opcode) {
     set_opcode(opcode);
     bool ext = opcode_ext(opcode);
     if (!opcode_load(opcode)) {
-        digits_in_load_seq = 0;
+        exit_load();
     }
     uint8_t ctr = 0;
     // {1, 2, 3, 4, 5, 6, 7, 8, 9, 1, 1, 1, 1, 1};
