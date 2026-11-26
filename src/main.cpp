@@ -12,7 +12,6 @@ void swap(uint8_t opcode, uint8_t* reg);
 void module(bool a);
 void run_step(uint8_t opcode, void*);
 void run_module(uint8_t opcode, void* arg);
-void run_plugin(uint8_t opcode, void*);
 void run_load(uint8_t opcode, void* arg);
 void run_ext_swap(uint8_t opcode, void* reg);
 
@@ -182,7 +181,7 @@ Opcode_t operations[NO_OPERATIONS] = {
     {"norm", NULL, NORMALIZE},
     {"module_a", run_module, MODULE, (void*)true},
     {"module_b", run_module, MODULE},
-    {"plugin", run_plugin, PLUG_IN},
+    {"plugin", run_step, PLUG_IN},
     {"sqrt_x", run_step, SQRT_X},
     {"self_check", NULL, SELF_CHECK},
     {"calibrate", NULL, CALIBRATE},
@@ -484,10 +483,6 @@ void run_module(uint8_t, void* arg) {
     digitalWriteFast(REMOTE_AB, LOW);
 }
 
-void run_plugin(uint8_t, void*) {
-    // plugin();
-}
-
 void run_load(uint8_t, void* arg) {
     load(static_cast<uint8_t>(reinterpret_cast<uintptr_t>(arg)));
 }
@@ -597,7 +592,7 @@ void load(uint8_t digit) {
     if (digits_in_load_seq == 0) {
         map_decimal_point(13);
     }
-    if (digit == 10) {
+    if (digit == 10) {  // enter prefix
         enter_exponent = true;
         if (digits_in_load_seq == 0) {
             enter_keyboard_digit(1);
