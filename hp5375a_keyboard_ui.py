@@ -73,8 +73,8 @@ KEYS = [
     special("manual", "MANUAL", (1467, 135, 1547, 220), kind="panel_control"),
 
     # Left-hand conditional and program keys.
-    operation("if_x_gt_a", "IF x > a", (127, 357, 226, 558), "14", "HLLHH"),
-    operation("if_x_lt_b", "IF x < b", (236, 357, 339, 558), "15", "HLLHL"),
+    operation("if_x_>_a", "IF x > a", (127, 357, 226, 558), "14", "HLLHH"),
+    operation("if_x_<_b", "IF x < b", (236, 357, 339, 558), "15", "HLLHL"),
     operation("pause", "PAUSE", (126, 563, 222, 666), "01", "HHHHL"),
     operation("skip_step", "SKIP STEP", (237, 563, 339, 666), "00", "HHHHH"),
     operation("repeat", "REPEAT", (126, 670, 222, 777), "24", "LHLHH"),

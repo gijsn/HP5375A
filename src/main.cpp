@@ -9,7 +9,7 @@ bool opcode_load(uint8_t opcode);
 void set_opcode(uint8_t opcode);
 void prepare_ext_value(char* input);
 void swap(uint8_t opcode, uint8_t* reg);
-void module(bool a);
+void run_if(uint8_t, void* a);
 void run_step(uint8_t opcode, void*);
 void run_module(uint8_t opcode, void* arg);
 void run_load(uint8_t opcode, void* arg);
@@ -165,7 +165,7 @@ typedef struct {
     void* arg;
 } Opcode_t;
 
-#define NO_OPERATIONS 48
+#define NO_OPERATIONS 50
 
 uint8_t ext_value[13] = {1, 0, 2, 0, 3, 0, 4, 0, 5, 6, 9, 12, 5};
 uint8_t ext_recv[13] = {0};
@@ -178,6 +178,8 @@ uint8_t register_one[13] = {0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 5};
 uint8_t register_n[13] = {0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 10, 0, 5};
 
 Opcode_t operations[NO_OPERATIONS] = {
+    {"if_x_>_a", run_if, NULL, (void*)"a"},
+    {"if_x_<_b", run_if, NULL, (void*)"b"},
     {"norm", NULL, NORMALIZE},
     {"module_a", run_module, MODULE, (void*)true},
     {"module_b", run_module, MODULE},
@@ -475,6 +477,26 @@ void run_step(uint8_t opcode, void*) {
     step(DISP);
 }
 
+void run_if(uint8_t, void* arg) {
+    char* we = static_cast<char*>(arg);
+    switch (*we) {
+        case 'a':
+            run_ext_swap(EXT_COPY_X_Y, register_a);
+            run_step(Y_SWAP_X, NULL);
+            run_step(SUBTRACT, NULL);
+            run_step(Y_SWAP_X, NULL);
+            // get if negative
+            break;
+        case 'b':
+            run_ext_swap(EXT_COPY_X_Y, register_b);
+            run_step(Y_SWAP_X, NULL);
+            run_step(SUBTRACT, NULL);
+            run_step(Y_SWAP_X, NULL);
+            // get if positive
+            break;
+    }
+}
+
 void run_module(uint8_t, void* arg) {
     if (static_cast<bool>(arg)) {
         digitalWriteFast(REMOTE_AB, HIGH);
@@ -659,6 +681,7 @@ void load(uint8_t digit) {
 
 void enter_keyboard_exponent(char digit) {
     bool sign = true;
+    digitalWriteFast(_DP_LATCH, HIGH);
     switch (digit) {
         case 'T':
             digit = 12;
@@ -710,7 +733,6 @@ void enter_keyboard_exponent(char digit) {
 
     // enable load exponent
     digitalWriteFast(_LOAD_E_KB, LOW);
-
     // H = -, sign = false
     // L = +, sign = true
     if (sign) {
