@@ -9,11 +9,14 @@ bool opcode_load(uint8_t opcode);
 void set_opcode(uint8_t opcode);
 void prepare_ext_value(char* input);
 void swap(uint8_t opcode, uint8_t* reg);
+void add_program_step(uint8_t opcode, void*);
+void set_runstate(uint8_t runstate, void*);
 void run_if(uint8_t, void* a);
 void run_step(uint8_t opcode, void*);
 void run_module(uint8_t opcode, void* arg);
 void run_load(uint8_t opcode, void* arg);
 void run_ext_swap(uint8_t opcode, void* reg);
+void set_indicators(uint8_t ch, bool enable);
 
 void enter_minus();
 void enter_decimal_point();
@@ -33,7 +36,6 @@ void step(uint8_t opcode);
 #define OUTPUT_OC 0x0
 /* Operation codes */
 enum _opcodes {
-    NORMALIZE = 0,
     MODULE = 2,         // works
     PLUG_IN = 3,
     SQRT_X = 5,         // does not work!
@@ -47,10 +49,6 @@ enum _opcodes {
     LOAD = 13,          // works
     DIVIDE = 14,        // works
     MULTIPLY = 15,      // works
-    SWAP_SQS_X = 16,
-    INT_SWAP_X = 17,
-    MOVE_SQS_X_Y = 18,
-    INT_COPY_X_Y = 19,
     TWO_X = 20,
     Y_SWAP_X = 21,      // works
     CLEAR_X = 22,       // works
@@ -63,7 +61,15 @@ enum _opcodes {
     Z_SWAP_X = 29,
     CLEAR_XYZ = 30,     // works
     Z_COPY_XY = 31,
+};
 
+enum program_instructions {
+    IF_X_GT_A = 32,
+    IF_X_LT_B = 33,
+    PAUSE = 34,
+    SKIP_STEP = 35,
+    REPEAT = 36,
+    XFER_PROG = 37,
 };
 
 enum _digits {
@@ -77,6 +83,31 @@ enum _digits {
     N8,
     N9
 };
+
+enum _indicators {
+    MAIN = 0,
+    SUB = 1,
+    WAIT = 2,
+    IND_PAUSE = 3,
+    X_GT_A = 4,
+    X_LT_B = 5,
+};
+
+// radio buttons on keyboard for runstate
+enum _runstates {
+    START = 10,
+    RUN = 11,
+    STEP = 12,
+    LEARN = 13,
+    MANUAL = 14
+};
+uint8_t runstate = MANUAL;
+
+uint8_t main_program_memory[16];
+uint8_t main_program_counter = 0;
+uint8_t sub_program_memory[16];
+uint8_t sub_program_counter = 0;
+bool current_program = MAIN;
 
 // exponents and their pre-fix codes
 enum _exponents {
@@ -146,7 +177,7 @@ enum _pins {
     EXT_S2 = A9,
     EXT_S4 = A10,
     EXT_S8 = A11,
-    SIGN_X = X,            // pin 36, polarity of the x-register mantissa, high for positive, low for negative
+    SIGN_X = 34,           // pin 36, polarity of the x-register mantissa, high for positive, low for negative
     _DEFEAT_HOLD = 40,     // pin 38, defeat holdoff-restart timer associated with any display step
     _EXT_SW = 42,          // pin 39, EXT is enabled
     _PI_ERROR_DEFEAT = X,  // pin 41, error defeat of plug in module
@@ -165,7 +196,7 @@ typedef struct {
     void* arg;
 } Opcode_t;
 
-#define NO_OPERATIONS 50
+#define NO_OPERATIONS 59
 
 uint8_t ext_value[13] = {1, 0, 2, 0, 3, 0, 4, 0, 5, 6, 9, 12, 5};
 uint8_t ext_recv[13] = {0};
@@ -178,9 +209,17 @@ uint8_t register_one[13] = {0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 5};
 uint8_t register_n[13] = {0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 10, 0, 5};
 
 Opcode_t operations[NO_OPERATIONS] = {
+    {"start", set_runstate, START, NULL},
+    {"run", set_runstate, RUN, NULL},
+    {"step", set_runstate, STEP, NULL},
+    {"learn", set_runstate, LEARN, NULL},
+    {"manual", set_runstate, MANUAL, NULL},
     {"if_x_>_a", run_if, NULL, (void*)"a"},
     {"if_x_<_b", run_if, NULL, (void*)"b"},
-    {"norm", NULL, NORMALIZE},
+    {"pause", add_program_step, PAUSE, NULL},
+    {"skip_step", add_program_step, SKIP_STEP, NULL},
+    {"repeat", add_program_step, REPEAT, NULL},
+    {"xfer_prog", add_program_step, XFER_PROG, NULL},
     {"module_a", run_module, MODULE, (void*)true},
     {"module_b", run_module, MODULE},
     {"plugin", run_step, PLUG_IN},
@@ -208,9 +247,6 @@ Opcode_t operations[NO_OPERATIONS] = {
     {"decimal_point", run_load, LOAD, (void*)12},  // 12 indicates decimal point
     {"divide", run_step, DIVIDE},
     {"multiply", run_step, MULTIPLY},
-    {"SWAP_SQS_X", NULL, SWAP_SQS_X},
-    {"MOVE_SQS_X_Y", NULL, MOVE_SQS_X_Y},
-    {"TWO_X", NULL, TWO_X},
     {"y_swap_x", run_step, Y_SWAP_X},
     {"clear_x", run_step, CLEAR_X},
     {"x_copy_y", run_step, X_COPY_Y},
@@ -312,163 +348,54 @@ void setup() {
         register_one[i] = ~register_one[i];
         register_n[i] = ~register_n[i];
     }
-
+    set_indicators(MANUAL, true);
     int i = 0;
     delay(1);
-    while (true) {
-        parse_input();
-        continue;
+}
 
-        // works
-        Serial.println("CLEAR_XYZ");
-        step(CLEAR_XYZ);
-        step(DISP);  // should display 000 000 000 000 (no DP)
-
-        wait_for_input();
-        // works
-        // step(MODULE);
-
-        // works
-        // step(Y_SWAP_X);
-
-        // works with parser
-        // seems decimal point is 1 position to the left in real life
-        // Serial.println("prepare_ext_value -1.35e0 & display");
-        wait_for_input();
-        prepare_ext_value("-12.3456789e1");
-        memcpy(register_a, ext_value, 13);
-        print_reg(register_a);
-        print_reg(register_b);
-        print_reg(register_c);
-        step(EXT_SWAP_X);
-        memcpy(register_a, ext_recv, 13);
-        for (int i = 0; i < 13; i++) {
-            register_a[i] = ~register_a[i];
-        }
-        step(DISP);
-        print_reg(register_a);
-        print_reg(register_b);
-        print_reg(register_c);
-        wait_for_input();
-
-        // works
-        prepare_ext_value("7.00e1");
-        memcpy(register_a, ext_value, 13);
-        print_reg(register_a);
-        print_reg(register_b);
-        print_reg(register_c);
-        step(EXT_SWAP_X);
-        memcpy(register_a, ext_recv, 13);
-        for (int i = 0; i < 13; i++) {
-            register_a[i] = ~register_a[i];
-        }
-        step(DISP);
-        print_reg(register_a);
-        print_reg(register_b);
-        print_reg(register_c);
-        wait_for_input();
-
-        // digitalWriteFast(REMOTE_AB, LOW);
-        // step(MODULE);
-        // step(DISP);
-        // wait_for_input();
-
-        // works, also shifted once
-        // Serial.println("prepare_ext_value 70k & display");
-
-        // Serial.println("prepare 7");
-        // prepare_ext_value("-17.101010101e3");
-        // prepare_ext_value("-17.111111111e3");
-        // prepare_ext_value("80.0e0");
-        // step(EXT_SWAP_X);
-        // step(EXT_COPY_X_Y);
-        // step(DISP);
-        // wait_for_input();
-
-        // Serial.println("prepare 8");
-        // prepare_ext_value("-18.101010101e6");
-        // prepare_ext_value("-18.111111111e3");
-        // prepare_ext_value("20.0e0");
-        // step(EXT_SWAP_X);
-        // step(EXT_COPY_X_Y);
-        // step(DISP);
-        // wait_for_input();
-
-        // arithmetic in counter
-        // step(ADD);  // works Y + X
-        // step(SUBTRACT);  // works Y - X
-        // step(SQRT_X);  // does not work
-        // step(TEN_X); // works
-        // step(MULTIPLY);  // works
-        // step(DIVIDE);  // works
-        // step(X_DIVIDE_10); //works
-        // step(X_COPY_Y);  // works?
-        // step(DISP);
-        // wait_for_input();
-
-        // step(Y_SWAP_X);  // works
-        // step(DISP);
-        // wait_for_input();
-
-        // does not work
-        // step(INT_SWAP_X);
-        // step(DISP);
-        // wait_for_input();
-
-        // does not work
-        // step(Y_SWAP_X);  // works
-        // step(DISP);
-        // wait_for_input();
-
-        // this works
-        // Serial.println("TEN_X");
-        // step(TEN_X);
-        // step(DISP);
-        // wait_for_input();
-
-        // step(Y_SWAP_X);
-        // step(DISP);
-        // wait_for_input();
-
-        // this works
-        // Serial.println("ADD");
-        // step(ONE_OVER_X);
-        // step(DISP);
-        // wait_for_input();
-
-        // Serial.println("enter_keyboard_digit 2");
-        // enter_decimal_point();
-        // wait_for_input();
-        // for (int i = 0; i < 3; i++) {
-        //     enter_keyboard_digit(i);
-        //     wait_for_input();
-        // }
-        // enter_keyboard_digit(5);
-        // wait_for_input();
-        // finish loading keyboard digit by setting exponent
-        // enter_keyboard_exponent('M');
-        // digitalWriteFast(_DEFEAT_HOLD, HIGH);
-        // step(DISP);
-        // wait_for_input();
-
-        // step(LOAD);
-        // ABCDE
-        // LHLLH
-        // LHLLH --> opcode is OK
-        // works
-        // step(DISP);
-        // does not produce the correct result
-        // step(SQRT_X);
-
-        Serial.print("ext: ");
-        Serial.print(external_module_enabled());
-        Serial.print(", rst: ");
-        Serial.println(mainframe_reset());
-        Serial.println("-----------------------");
-        delay(1000);
-        i++;
-        i %= 16;
+void set_indicators(uint8_t indicator, bool enable) {
+    switch (indicator) {
+        case X_GT_A:
+            Serial.print("{\"x_gt_a\":");
+            break;
+        case X_LT_B:
+            Serial.print("{\"x_lt_b\":");
+            break;
+        case WAIT:
+            Serial.print("{\"wait\":");
+            break;
+        case PAUSE:
+            Serial.print("{\"pause\":");
+            break;
+        case MAIN:
+            Serial.print("{\"main\":");
+            break;
+        case SUB:
+            Serial.print("{\"sub\":");
+            break;
+        case START:
+            Serial.print("{\"start\":");
+            break;
+        case RUN:
+            Serial.print("{\"run\":");
+            break;
+        case STEP:
+            Serial.print("{\"step\":");
+            break;
+        case LEARN:
+            Serial.print("{\"learn\":");
+            break;
+        case MANUAL:
+            Serial.print("{\"manual\":");
+            break;
+        case 'r':  // reset
+            Serial.print("{\"all\":");
+            break;
+        default:
+            return;
     }
+    Serial.print(enable ? "true" : "false");
+    Serial.println("}");
 }
 
 void run_step(uint8_t opcode, void*) {
@@ -477,22 +404,64 @@ void run_step(uint8_t opcode, void*) {
     step(DISP);
 }
 
+void add_program_step(uint8_t opcode, void*) {
+    if (runstate == LEARN && opcode != LOAD) {
+        // set main or sub program to add step
+        if (current_program == MAIN) {
+            main_program_memory[main_program_counter] = opcode;
+            main_program_counter++;
+        } else if (current_program == SUB) {
+            sub_program_memory[sub_program_counter] = opcode;
+            sub_program_counter++;
+        }
+    }
+}
+
+void set_runstate(uint8_t rs, void*) {
+    runstate = rs;
+    set_indicators(START, false);
+    set_indicators(RUN, false);
+    set_indicators(STEP, false);
+    set_indicators(LEARN, false);
+    set_indicators(MANUAL, false);
+    set_indicators(runstate, true);
+
+    return;
+}
+
 void run_if(uint8_t, void* arg) {
     char* we = static_cast<char*>(arg);
     switch (*we) {
         case 'a':
             run_ext_swap(EXT_COPY_X_Y, register_a);
+            delay(10);
             run_step(Y_SWAP_X, NULL);
+            delay(10);
             run_step(SUBTRACT, NULL);
+            delay(10);
             run_step(Y_SWAP_X, NULL);
+            delay(10);
+            if (digitalReadFast(SIGN_X)) {
+                // high
+                set_indicators(X_GT_A, true);
+                // skip next step in program memory
+            }
             // get if negative
             break;
         case 'b':
             run_ext_swap(EXT_COPY_X_Y, register_b);
+            delay(10);
             run_step(Y_SWAP_X, NULL);
+            delay(10);
             run_step(SUBTRACT, NULL);
+            delay(10);
             run_step(Y_SWAP_X, NULL);
+            delay(10);
             // get if positive
+            if (!digitalReadFast(SIGN_X)) {
+                // high
+                set_indicators(X_LT_B, true);
+            }
             break;
     }
 }
@@ -571,9 +540,9 @@ void set_opcode(uint8_t opcode) {
 /* SWAP instruction with external registers */
 void swap(uint8_t opcode, uint8_t* reg) {
     // reg can point to register_a, register_b or register_c
-    if (opcode == EXT_SWAP_X || opcode == INT_SWAP_X) {
+    if (opcode == EXT_SWAP_X) {
         // X ends up in external reg
-    } else if (opcode == EXT_COPY_X_Y || opcode == INT_COPY_X_Y) {
+    } else if (opcode == EXT_COPY_X_Y) {
         // external register stays the same. output of ext is copied back to the S-lines
     }
     memcpy(ext_value, reg, 13);
@@ -958,6 +927,7 @@ void print_reg(uint8_t reg[]) {
 }
 
 void step(uint8_t opcode) {
+    add_program_step(opcode, NULL);
     set_opcode(opcode);
     bool ext = opcode_ext(opcode);
     if (!opcode_load(opcode)) {
@@ -1070,6 +1040,7 @@ void step(uint8_t opcode) {
 }
 void loop() {
     // put your main code here, to run repeatedly:
+    parse_input();
 }
 
 bool external_module_enabled() {
@@ -1122,4 +1093,157 @@ void wait_for_input() {
     while (Serial.available() > 0) {
         Serial.read();
     }
+}
+
+void tests() {
+    uint8_t i = 0;
+    // works
+    Serial.println("CLEAR_XYZ");
+    step(CLEAR_XYZ);
+    step(DISP);  // should display 000 000 000 000 (no DP)
+
+    wait_for_input();
+    // works
+    // step(MODULE);
+
+    // works
+    // step(Y_SWAP_X);
+
+    // works with parser
+    // seems decimal point is 1 position to the left in real life
+    // Serial.println("prepare_ext_value -1.35e0 & display");
+    wait_for_input();
+    prepare_ext_value("-12.3456789e1");
+    memcpy(register_a, ext_value, 13);
+    print_reg(register_a);
+    print_reg(register_b);
+    print_reg(register_c);
+    step(EXT_SWAP_X);
+    memcpy(register_a, ext_recv, 13);
+    for (int i = 0; i < 13; i++) {
+        register_a[i] = ~register_a[i];
+    }
+    step(DISP);
+    print_reg(register_a);
+    print_reg(register_b);
+    print_reg(register_c);
+    wait_for_input();
+
+    // works
+    prepare_ext_value("7.00e1");
+    memcpy(register_a, ext_value, 13);
+    print_reg(register_a);
+    print_reg(register_b);
+    print_reg(register_c);
+    step(EXT_SWAP_X);
+    memcpy(register_a, ext_recv, 13);
+    for (int i = 0; i < 13; i++) {
+        register_a[i] = ~register_a[i];
+    }
+    step(DISP);
+    print_reg(register_a);
+    print_reg(register_b);
+    print_reg(register_c);
+    wait_for_input();
+
+    // digitalWriteFast(REMOTE_AB, LOW);
+    // step(MODULE);
+    // step(DISP);
+    // wait_for_input();
+
+    // works, also shifted once
+    // Serial.println("prepare_ext_value 70k & display");
+
+    // Serial.println("prepare 7");
+    // prepare_ext_value("-17.101010101e3");
+    // prepare_ext_value("-17.111111111e3");
+    // prepare_ext_value("80.0e0");
+    // step(EXT_SWAP_X);
+    // step(EXT_COPY_X_Y);
+    // step(DISP);
+    // wait_for_input();
+
+    // Serial.println("prepare 8");
+    // prepare_ext_value("-18.101010101e6");
+    // prepare_ext_value("-18.111111111e3");
+    // prepare_ext_value("20.0e0");
+    // step(EXT_SWAP_X);
+    // step(EXT_COPY_X_Y);
+    // step(DISP);
+    // wait_for_input();
+
+    // arithmetic in counter
+    // step(ADD);  // works Y + X
+    // step(SUBTRACT);  // works Y - X
+    // step(SQRT_X);  // does not work
+    // step(TEN_X); // works
+    // step(MULTIPLY);  // works
+    // step(DIVIDE);  // works
+    // step(X_DIVIDE_10); //works
+    // step(X_COPY_Y);  // works?
+    // step(DISP);
+    // wait_for_input();
+
+    // step(Y_SWAP_X);  // works
+    // step(DISP);
+    // wait_for_input();
+
+    // does not work
+    // step(INT_SWAP_X);
+    // step(DISP);
+    // wait_for_input();
+
+    // does not work
+    // step(Y_SWAP_X);  // works
+    // step(DISP);
+    // wait_for_input();
+
+    // this works
+    // Serial.println("TEN_X");
+    // step(TEN_X);
+    // step(DISP);
+    // wait_for_input();
+
+    // step(Y_SWAP_X);
+    // step(DISP);
+    // wait_for_input();
+
+    // this works
+    // Serial.println("ADD");
+    // step(ONE_OVER_X);
+    // step(DISP);
+    // wait_for_input();
+
+    // Serial.println("enter_keyboard_digit 2");
+    // enter_decimal_point();
+    // wait_for_input();
+    // for (int i = 0; i < 3; i++) {
+    //     enter_keyboard_digit(i);
+    //     wait_for_input();
+    // }
+    // enter_keyboard_digit(5);
+    // wait_for_input();
+    // finish loading keyboard digit by setting exponent
+    // enter_keyboard_exponent('M');
+    // digitalWriteFast(_DEFEAT_HOLD, HIGH);
+    // step(DISP);
+    // wait_for_input();
+
+    // step(LOAD);
+    // ABCDE
+    // LHLLH
+    // LHLLH --> opcode is OK
+    // works
+    // step(DISP);
+    // does not produce the correct result
+    // step(SQRT_X);
+
+    Serial.print("ext: ");
+    Serial.print(external_module_enabled());
+    Serial.print(", rst: ");
+    Serial.println(mainframe_reset());
+    Serial.println("-----------------------");
+    delay(1000);
+    i++;
+    i %= 16;
 }
