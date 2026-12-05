@@ -163,7 +163,7 @@ enum _pins {
     _EXT_PROG_D = 51,         // pin 20, program code D
     _EXT_PROG_E = 53,         // pin 21, program code E, MSB
 
-    REMOTE_AB = X,            // pin 18, select module input A or B, high for A, low for B
+    REMOTE_AB = 44,           // pin 18, select module input A or B, high for A, low for B
     _EXT_START = 52,          // pin 22, EXT_START, low to start operation, pulse-synchronous with EXT_CLK, EXT_STEP_COMPLETE goes low when operation is complete
     _EXT_RESET = 50,          // pin 23, EXT_RESET, set low by mainframe when manual reset
     _EXT_SHIFT13 = 48,        // pin 24, used for shifting storageword, coming from counter, 16us long and synchronous with EXT_CLK
@@ -348,8 +348,7 @@ void setup() {
         register_one[i] = ~register_one[i];
         register_n[i] = ~register_n[i];
     }
-    set_indicators(MANUAL, true);
-    int i = 0;
+    set_runstate(MANUAL, NULL);
     delay(1);
 }
 
